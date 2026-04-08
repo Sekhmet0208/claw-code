@@ -11,6 +11,7 @@ pub enum ProviderClient {
     Anthropic(AnthropicClient),
     Xai(OpenAiCompatClient),
     OpenAi(OpenAiCompatClient),
+    Zai(OpenAiCompatClient),
 }
 
 impl ProviderClient {
@@ -30,6 +31,9 @@ impl ProviderClient {
             })),
             ProviderKind::Xai => Ok(Self::Xai(OpenAiCompatClient::from_env(
                 OpenAiCompatConfig::xai(),
+            )?)),
+            ProviderKind::Zai => Ok(Self::Zai(OpenAiCompatClient::from_env(
+                OpenAiCompatConfig::zai(),
             )?)),
             ProviderKind::OpenAi => {
                 // DashScope models (qwen-*) also return ProviderKind::OpenAi because they
@@ -52,6 +56,7 @@ impl ProviderClient {
             Self::Anthropic(_) => ProviderKind::Anthropic,
             Self::Xai(_) => ProviderKind::Xai,
             Self::OpenAi(_) => ProviderKind::OpenAi,
+            Self::Zai(_) => ProviderKind::Zai,
         }
     }
 
@@ -67,7 +72,7 @@ impl ProviderClient {
     pub fn prompt_cache_stats(&self) -> Option<PromptCacheStats> {
         match self {
             Self::Anthropic(client) => client.prompt_cache_stats(),
-            Self::Xai(_) | Self::OpenAi(_) => None,
+            Self::Xai(_) | Self::OpenAi(_) | Self::Zai(_) => None,
         }
     }
 
@@ -75,7 +80,7 @@ impl ProviderClient {
     pub fn take_last_prompt_cache_record(&self) -> Option<PromptCacheRecord> {
         match self {
             Self::Anthropic(client) => client.take_last_prompt_cache_record(),
-            Self::Xai(_) | Self::OpenAi(_) => None,
+            Self::Xai(_) | Self::OpenAi(_) | Self::Zai(_) => None,
         }
     }
 
@@ -85,7 +90,9 @@ impl ProviderClient {
     ) -> Result<MessageResponse, ApiError> {
         match self {
             Self::Anthropic(client) => client.send_message(request).await,
-            Self::Xai(client) | Self::OpenAi(client) => client.send_message(request).await,
+            Self::Xai(client) | Self::OpenAi(client) | Self::Zai(client) => {
+                client.send_message(request).await
+            }
         }
     }
 
@@ -98,7 +105,7 @@ impl ProviderClient {
                 .stream_message(request)
                 .await
                 .map(MessageStream::Anthropic),
-            Self::Xai(client) | Self::OpenAi(client) => client
+            Self::Xai(client) | Self::OpenAi(client) | Self::Zai(client) => client
                 .stream_message(request)
                 .await
                 .map(MessageStream::OpenAiCompat),
@@ -140,6 +147,11 @@ pub fn read_base_url() -> String {
 #[must_use]
 pub fn read_xai_base_url() -> String {
     openai_compat::read_base_url(OpenAiCompatConfig::xai())
+}
+
+#[must_use]
+pub fn read_zai_base_url() -> String {
+    openai_compat::read_base_url(OpenAiCompatConfig::zai())
 }
 
 #[cfg(test)]
@@ -236,6 +248,31 @@ mod tests {
                 "Expected ProviderClient::OpenAi for qwen-plus, got: {:?}",
                 other
             ),
+        }
+    }
+
+    #[test]
+    fn zai_model_uses_zai_config() {
+        let _lock = env_lock();
+        let _zai = EnvVarGuard::set("ZAI_API_KEY", Some("test-zai-key"));
+
+        let client = ProviderClient::from_model("glm-5.1");
+
+        assert!(
+            client.is_ok(),
+            "glm-5.1 with ZAI_API_KEY set should build successfully, got: {:?}",
+            client.err()
+        );
+
+        match client.unwrap() {
+            ProviderClient::Zai(zai_client) => {
+                assert!(
+                    zai_client.base_url().contains("api.z.ai"),
+                    "glm-5.1 should route to Z.ai base URL, got: {}",
+                    zai_client.base_url()
+                );
+            }
+            other => panic!("Expected ProviderClient::Zai for glm-5.1, got: {:?}", other),
         }
     }
 }

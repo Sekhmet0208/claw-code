@@ -33,6 +33,7 @@ pub enum ProviderKind {
     Anthropic,
     Xai,
     OpenAi,
+    Zai,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +123,51 @@ const MODEL_REGISTRY: &[(&str, ProviderMetadata)] = &[
             default_base_url: openai_compat::DEFAULT_XAI_BASE_URL,
         },
     ),
+    (
+        "glm",
+        ProviderMetadata {
+            provider: ProviderKind::Zai,
+            auth_env: "ZAI_API_KEY",
+            base_url_env: "ZAI_BASE_URL",
+            default_base_url: openai_compat::DEFAULT_ZAI_BASE_URL,
+        },
+    ),
+    (
+        "glm-5.1",
+        ProviderMetadata {
+            provider: ProviderKind::Zai,
+            auth_env: "ZAI_API_KEY",
+            base_url_env: "ZAI_BASE_URL",
+            default_base_url: openai_compat::DEFAULT_ZAI_BASE_URL,
+        },
+    ),
+    (
+        "glm-5",
+        ProviderMetadata {
+            provider: ProviderKind::Zai,
+            auth_env: "ZAI_API_KEY",
+            base_url_env: "ZAI_BASE_URL",
+            default_base_url: openai_compat::DEFAULT_ZAI_BASE_URL,
+        },
+    ),
+    (
+        "glm-4.7",
+        ProviderMetadata {
+            provider: ProviderKind::Zai,
+            auth_env: "ZAI_API_KEY",
+            base_url_env: "ZAI_BASE_URL",
+            default_base_url: openai_compat::DEFAULT_ZAI_BASE_URL,
+        },
+    ),
+    (
+        "glm-4.5-air",
+        ProviderMetadata {
+            provider: ProviderKind::Zai,
+            auth_env: "ZAI_API_KEY",
+            base_url_env: "ZAI_BASE_URL",
+            default_base_url: openai_compat::DEFAULT_ZAI_BASE_URL,
+        },
+    ),
 ];
 
 #[must_use]
@@ -142,6 +188,13 @@ pub fn resolve_model_alias(model: &str) -> String {
                     "grok" | "grok-3" => "grok-3",
                     "grok-mini" | "grok-3-mini" => "grok-3-mini",
                     "grok-2" => "grok-2",
+                    _ => trimmed,
+                },
+                ProviderKind::Zai => match *alias {
+                    "glm" | "glm-5.1" => "glm-5.1",
+                    "glm-5" => "glm-5",
+                    "glm-4.7" => "glm-4.7",
+                    "glm-4.5-air" => "glm-4.5-air",
                     _ => trimmed,
                 },
                 ProviderKind::OpenAi => trimmed,
@@ -167,6 +220,14 @@ pub fn metadata_for_model(model: &str) -> Option<ProviderMetadata> {
             auth_env: "XAI_API_KEY",
             base_url_env: "XAI_BASE_URL",
             default_base_url: openai_compat::DEFAULT_XAI_BASE_URL,
+        });
+    }
+    if canonical.starts_with("glm") {
+        return Some(ProviderMetadata {
+            provider: ProviderKind::Zai,
+            auth_env: "ZAI_API_KEY",
+            base_url_env: "ZAI_BASE_URL",
+            default_base_url: openai_compat::DEFAULT_ZAI_BASE_URL,
         });
     }
     // Explicit provider-namespaced models (e.g. "openai/gpt-4.1-mini") must
@@ -211,6 +272,9 @@ pub fn detect_provider_kind(model: &str) -> ProviderKind {
     if openai_compat::has_api_key("XAI_API_KEY") {
         return ProviderKind::Xai;
     }
+    if openai_compat::has_api_key("ZAI_API_KEY") {
+        return ProviderKind::Zai;
+    }
     ProviderKind::Anthropic
 }
 
@@ -252,6 +316,14 @@ pub fn model_token_limit(model: &str) -> Option<ModelTokenLimit> {
         "grok-3" | "grok-3-mini" => Some(ModelTokenLimit {
             max_output_tokens: 64_000,
             context_window_tokens: 131_072,
+        }),
+        "glm-5.1" | "glm-5" | "glm-4.7" => Some(ModelTokenLimit {
+            max_output_tokens: 16_000,
+            context_window_tokens: 128_000,
+        }),
+        "glm-4.5-air" => Some(ModelTokenLimit {
+            max_output_tokens: 4_096,
+            context_window_tokens: 128_000,
         }),
         _ => None,
     }
@@ -310,6 +382,11 @@ const FOREIGN_PROVIDER_ENV_VARS: &[(&str, &str, &str)] = &[
         "DASHSCOPE_API_KEY",
         "Alibaba DashScope",
         "prefix your model name with `qwen/` or `qwen-` (e.g. `--model qwen-plus`) so prefix routing selects the DashScope backend",
+    ),
+    (
+        "ZAI_API_KEY",
+        "Z.ai",
+        "use a Z.ai model alias (e.g. `--model glm` or `--model glm-5`) so the prefix router selects the Z.ai backend",
     ),
 ];
 
@@ -980,5 +1057,36 @@ NO_EQUALS_LINE
             hint.is_none(),
             "empty env var should not trigger the hint sniffer, got {hint:?}"
         );
+    }
+
+    #[test]
+    fn resolves_glm_aliases() {
+        assert_eq!(resolve_model_alias("glm"), "glm-5.1");
+        assert_eq!(resolve_model_alias("glm-5"), "glm-5");
+        assert_eq!(resolve_model_alias("glm-4.7"), "glm-4.7");
+        assert_eq!(resolve_model_alias("glm-4.5-air"), "glm-4.5-air");
+    }
+
+    #[test]
+    fn glm_prefix_routes_to_zai() {
+        assert_eq!(detect_provider_kind("glm-5.1"), ProviderKind::Zai);
+        assert_eq!(detect_provider_kind("glm-5"), ProviderKind::Zai);
+        assert_eq!(detect_provider_kind("glm-4.7"), ProviderKind::Zai);
+
+        let meta =
+            super::metadata_for_model("glm-5.1").expect("glm-5.1 must resolve to Z.ai metadata");
+        assert_eq!(meta.provider, ProviderKind::Zai);
+        assert_eq!(meta.auth_env, "ZAI_API_KEY");
+    }
+
+    #[test]
+    fn glm_token_limits() {
+        assert_eq!(max_tokens_for_model("glm-5.1"), 16_000);
+        assert_eq!(max_tokens_for_model("glm-5"), 16_000);
+        assert_eq!(max_tokens_for_model("glm-4.5-air"), 4_096);
+
+        let limit =
+            model_token_limit("glm").expect("glm alias should resolve to a registered model");
+        assert_eq!(limit.context_window_tokens, 128_000);
     }
 }

@@ -1,7 +1,9 @@
 use std::ffi::OsString;
 use std::sync::{Mutex, OnceLock};
 
-use api::{read_xai_base_url, ApiError, AuthSource, ProviderClient, ProviderKind};
+use api::{
+    read_xai_base_url, read_zai_base_url, ApiError, AuthSource, ProviderClient, ProviderKind,
+};
 
 #[test]
 fn provider_client_routes_grok_aliases_through_xai() {
@@ -53,6 +55,43 @@ fn read_xai_base_url_prefers_env_override() {
     let _xai_base_url = EnvVarGuard::set("XAI_BASE_URL", Some("https://example.xai.test/v1"));
 
     assert_eq!(read_xai_base_url(), "https://example.xai.test/v1");
+}
+
+#[test]
+fn provider_client_routes_glm_aliases_through_zai() {
+    let _lock = env_lock();
+    let _zai_api_key = EnvVarGuard::set("ZAI_API_KEY", Some("zai-test-key"));
+
+    let client = ProviderClient::from_model("glm").expect("glm alias should resolve");
+
+    assert_eq!(client.provider_kind(), ProviderKind::Zai);
+}
+
+#[test]
+fn provider_client_reports_missing_zai_credentials_for_glm_models() {
+    let _lock = env_lock();
+    let _zai_api_key = EnvVarGuard::set("ZAI_API_KEY", None);
+
+    let error = ProviderClient::from_model("glm-5.1")
+        .expect_err("glm requests without ZAI_API_KEY should fail fast");
+
+    match error {
+        ApiError::MissingCredentials {
+            provider, env_vars, ..
+        } => {
+            assert_eq!(provider, "Z.ai");
+            assert_eq!(env_vars, &["ZAI_API_KEY"]);
+        }
+        other => panic!("expected missing Z.ai credentials, got {other:?}"),
+    }
+}
+
+#[test]
+fn read_zai_base_url_prefers_env_override() {
+    let _lock = env_lock();
+    let _zai_base_url = EnvVarGuard::set("ZAI_BASE_URL", Some("https://example.zai.test/v4"));
+
+    assert_eq!(read_zai_base_url(), "https://example.zai.test/v4");
 }
 
 fn env_lock() -> std::sync::MutexGuard<'static, ()> {
